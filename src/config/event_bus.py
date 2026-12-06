@@ -48,6 +48,13 @@ class ToolCall:
 
 
 @dataclass
+class PlannerStep:
+    """One step of the planner's run, for the Planner tab."""
+    kind: str  # task | thought | text | tool | result | done | error
+    text: str
+
+
+@dataclass
 class UserMessage:
     """The user said something (e.g. transcribed speech)."""
     text: str

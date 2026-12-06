@@ -22,8 +22,10 @@ from langchain.agents.middleware import (
     ContextEditingMiddleware,
     SummarizationMiddleware,
     TodoListMiddleware,
+    after_model,
+    before_model,
 )
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
@@ -31,6 +33,7 @@ from src.agents.autonomousagent.permissions import PermissionMiddleware
 from src.agents.task_runner import NO_USER_ANSWER, AskUser, TaskContext, run_task
 
 from src.config.context import environment_context
+from src.config.event_bus import EVENT_BUS, PlannerStep
 from src.config.logger import get_logger
 from src.config.workflow_context import get_workflow_status
 from src.llms import llm_factory
@@ -103,6 +106,32 @@ AUTONOMOUS_TOOLS = [
     ask_user,
 ]
 
+@before_model
+def _publish_tool_results(state, runtime) -> None:
+    """Planner tab: the tool results the model is about to read."""
+    results = []
+    for msg in reversed(state["messages"]):
+        if not isinstance(msg, ToolMessage):
+            break
+        results.append(msg)
+    for msg in reversed(results):
+        EVENT_BUS.publish(PlannerStep("result", f"{msg.name}: {msg.text}"))
+
+
+@after_model
+def _publish_model_step(state, runtime) -> None:
+    """Planner tab: the model's thoughts, text and tool calls."""
+    msg = state["messages"][-1]
+    for block in msg.content if isinstance(msg.content, list) else []:
+        if isinstance(block, dict) and block.get("type") == "thinking" and block.get("thinking"):
+            EVENT_BUS.publish(PlannerStep("thought", block["thinking"]))
+    if msg.text:
+        EVENT_BUS.publish(PlannerStep("text", msg.text))
+    for call in msg.tool_calls:
+        args = ", ".join(f"{k}={v!r}" for k, v in call["args"].items())
+        EVENT_BUS.publish(PlannerStep("tool", f"{call['name']}({args})"))
+
+
 class AutonomousAgent:
     def __init__(self, config: dict):
         self.config = config
@@ -112,6 +141,7 @@ class AutonomousAgent:
             temperature=1,
             max_tokens=1024 * 16,
             thinking_level="high",
+            include_thoughts=True,  # shown in the Planner tab
             timeout=None,   # long steps (e.g. writing a file) can take minutes
         )
 
@@ -129,6 +159,8 @@ class AutonomousAgent:
             state_schema=ChatState,
             context_schema=TaskContext,
             middleware=[
+                _publish_tool_results,
+                _publish_model_step,
                 TodoListMiddleware(),
                 PermissionMiddleware(),
                 search_errors_as_results(),
@@ -165,7 +197,15 @@ class AutonomousAgent:
             "configurable": {"thread_id": task_id},
             "recursion_limit": _RECURSION_LIMIT,
         }
-        return await run_task(self.agent, self.format_task(task), config, ask)
+        # The brief only; the attached conversation and memory are long.
+        EVENT_BUS.publish(PlannerStep("task", task.split("\n## ")[0]))
+        try:
+            final = await run_task(self.agent, self.format_task(task), config, ask)
+        except BaseException as exc:  # incl. cancellation
+            EVENT_BUS.publish(PlannerStep("error", f"{type(exc).__name__}: {exc}"))
+            raise
+        EVENT_BUS.publish(PlannerStep("done", f"Task {task_id} finished"))
+        return final
 
     async def async_stream(self, user_msg: str):
         result = self.agent.astream(

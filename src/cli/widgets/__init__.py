@@ -5,6 +5,7 @@ from .chat_message import ChatMessage
 from .context_bar import ContextBar
 from .chat_view import ChatView
 from .plan_review import PlanReview
+from .thinking_dot import ThinkingDot
 from .voice_meter import VoiceMeter
 
 __all__ = [
@@ -14,5 +15,6 @@ __all__ = [
     "ContextBar",
     "ChatView",
     "PlanReview",
+    "ThinkingDot",
     "VoiceMeter",
 ]

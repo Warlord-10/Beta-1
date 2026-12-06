@@ -21,6 +21,7 @@ from textual.widgets import Button, Header, Static, TabbedContent, TabPane
 from src.config.event_bus import (
     EVENT_BUS,
     Chunk,
+    PlannerStep,
     ToolCall,
     PlanReview as PlanReviewEvent,
     TurnEnd,
@@ -41,6 +42,7 @@ from .panes import (
     CostsPane,
     DatabasePane,
     EditorPane,
+    PlannerPane,
     SchedulesPane,
     SettingsPane,
 )
@@ -50,6 +52,7 @@ from .widgets import (
     ChatView,
     ContextBar,
     PlanReview,
+    ThinkingDot,
     VoiceMeter,
 )
 
@@ -63,7 +66,7 @@ class TUI(App):
     TITLE = "Beta-1"
     SUB_TITLE = "Personal AI Assistant"
 
-    TAB_IDS = ("chat", "settings", "schedules", "costs", "database", "editor")
+    TAB_IDS = ("chat", "planner", "settings", "schedules", "costs", "database", "editor")
 
     CSS = """
     Screen { background: $surface; layers: base overlay; }
@@ -118,6 +121,8 @@ class TUI(App):
             bot_speaking=pipeline.bot_speaking if pipeline else (lambda: False)
         )
         self.context_bar = ContextBar()
+        self.thinking_dot = ThinkingDot()
+        self.planner_log = PlannerPane()
         self._plan_review = PlanReview()
         self._question_pending = False
 
@@ -131,6 +136,8 @@ class TUI(App):
         with TabbedContent(initial="chat", id="main-tabs"):
             with TabPane("💬 Chat", id="chat"):
                 yield self.chat_view
+            with TabPane("🧠 Planner", id="planner"):
+                yield self.planner_log
             with TabPane("⚙️ Settings", id="settings"):
                 yield SettingsPane()
             with TabPane("📅 Schedules", id="schedules"):
@@ -144,6 +151,7 @@ class TUI(App):
         with Container(id="bottom-area"):
             yield Static(self._status_text(), id="status-bar", markup=True)
             with Horizontal(id="meter-row"):
+                yield self.thinking_dot
                 yield self.voice_meter
                 yield self.context_bar
             yield self.chat_input
@@ -171,11 +179,13 @@ class TUI(App):
         """Runs on the shared async loop (chat agent) or on a worker thread
         (ASR) — every UI mutation goes through _ui."""
         if isinstance(event, TurnStart):
+            self.thinking_dot.busy = True
             self._ui(self.chat_view.start_bot_turn)
         elif isinstance(event, Chunk):
             self._ui(self.chat_view.append_bot, event.text)
             self._ui(self.refresh_status)
         elif isinstance(event, TurnEnd):
+            self.thinking_dot.busy = False
             self._ui(self.chat_view.end_bot_turn)
             self._ui(self.refresh_status)
         elif isinstance(event, ToolCall):
@@ -188,6 +198,8 @@ class TUI(App):
             self._ui(self.show_question, event)
         elif isinstance(event, PlanReviewEvent):
             self._ui(self.show_plan_review, event.plan)
+        elif isinstance(event, PlannerStep):
+            self._ui(self.planner_log.add, event.kind, event.text)
         elif isinstance(event, WorkflowStatus):
             self._ui(self._on_workflow_status, event)
 
@@ -318,6 +330,7 @@ class TUI(App):
         return (
             "📖 [bold]Available commands[/]\n\n"
             "  [b]/chat[/]       Open the chat tab\n"
+            "  [b]/planner[/]    Open the planner's live log\n"
             "  [b]/settings[/]   Open settings\n"
             "  [b]/schedules[/]  Open your schedules\n"
             "  [b]/costs[/]      Open the cost tab\n"

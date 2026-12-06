@@ -28,12 +28,12 @@ FRAME_SAMPLES = SAMPLE_RATE // 100       # the processor works on 10 ms frames
 
 # Delay between a sample being handed to the speaker and its echo reaching the
 # mic. With sounddevice latency="high" on macOS this is typically 150-250 ms.
-STREAM_DELAY_MS = 200
+STREAM_DELAY_MS = 300
 
 # How long after the last speaker block an echo can still arrive:
 # output buffer + STREAM_DELAY_MS + room reverb.
 # ponytail: fixed guess; raise it if the bot's last word triggers a barge-in.
-ECHO_TAIL_S = 0.5
+ECHO_TAIL_S = 0.8
 
 _RESET = object()   # queue marker: start the reference over (barge-in)
 
